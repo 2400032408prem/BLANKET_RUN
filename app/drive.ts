@@ -1,5 +1,12 @@
 export type Kind = "Blankets" | "Jackets";
+export type Member = {
+  id: string;
+  role: "Volunteer" | "Shelter" | "Collection";
+  name: string;
+  area: string;
+};
 export type Need = {
+  shelterId?: string;
   id: string;
   name: string;
   area: string;
@@ -10,6 +17,10 @@ export type Need = {
 };
 export type Stop = { id: string; qty: number };
 export type Bag = {
+  pointId?: string;
+  volunteerId?: string;
+  pickupCode?: string;
+  receiptCodes?: Record<string, string>;
   id: string;
   name: string;
   area: string;
@@ -30,6 +41,7 @@ export type Drive = {
   recent: string[];
 };
 export type Action = {
+  code?: string;
   op: string;
   actor: string;
   id?: string;
@@ -51,6 +63,54 @@ export const volunteers = [
 ];
 export const desk = "Collection desk";
 export const shelter = "Shelter desk";
+export const practicePeople: Member[] = [
+  { id: "asha", name: volunteers[0], role: "Volunteer", area: "Civil Lines" },
+  { id: "ravi", name: volunteers[1], role: "Volunteer", area: "Kashmere Gate" },
+  {
+    id: "college",
+    name: "St. Stephen’s College",
+    role: "Collection",
+    area: "Civil Lines",
+  },
+  {
+    id: "yamuna",
+    name: "Yamuna Night Shelter",
+    role: "Shelter",
+    area: "Kashmere Gate",
+  },
+  {
+    id: "raahat",
+    name: "Raahat Rain Basera",
+    role: "Shelter",
+    area: "Daryaganj",
+  },
+];
+export function startDrive(id: string): Drive {
+  if (id === "team")
+    return { revision: 0, needs: [], bags: [], events: [], recent: [] };
+  if (!id.startsWith("practice-")) return seed(id.startsWith("demo-"));
+  const d = seed(true);
+  d.bags[0].pointId = "college";
+  d.needs[0].shelterId = "yamuna";
+  d.needs[1].shelterId = "raahat";
+  return d;
+}
+export function profile(input: Partial<Member>, id: string): Member {
+  const { role, area } = input;
+  const name =
+    typeof input.name === "string"
+      ? input.name.trim().replace(/\s+/g, " ")
+      : "";
+  if (
+    name.length < 2 ||
+    name.length > 60 ||
+    !area ||
+    !Object.hasOwn(areas, area) ||
+    (role !== "Volunteer" && role !== "Collection" && role !== "Shelter")
+  )
+    throw new Problem("Choose a role, a name and a neighbourhood.", 400);
+  return { id, role, name, area };
+}
 export const areas: Record<string, [number, number]> = {
   "Civil Lines": [28.682, 77.223],
   "Kashmere Gate": [28.668, 77.228],
@@ -280,6 +340,9 @@ function rebalance(d: Drive, n: Need) {
   }
 }
 function release(b: Bag) {
+  delete b.volunteerId;
+  delete b.pickupCode;
+  delete b.receiptCodes;
   b.owner = "";
   b.phase = "available";
   b.changed = false;
@@ -289,10 +352,38 @@ function log(d: Drive, actor: string, message: string) {
   d.events.unshift({ time: Date.now(), actor, message });
   d.events = d.events.slice(0, 60);
 }
-export function apply(d: Drive, a: Action) {
-  if (roleOf(a.actor) !== commandRole(a))
+function passcode() {
+  const number = crypto.getRandomValues(new Uint32Array(1))[0];
+  return String(100000 + (number % 900000));
+}
+function issueCodes(b: Bag) {
+  b.receiptCodes = Object.fromEntries(b.stops.map((s) => [s.id, passcode()]));
+}
+export function apply(d: Drive, a: Action, member?: Member) {
+  if ((member?.role ?? roleOf(a.actor)) !== commandRole(a))
     throw new Problem("This profile cannot perform that action.", 403);
   const b = d.bags.find((row) => row.id === a.id);
+  if (member) {
+    if (a.op === "request" || a.op === "list") {
+      a.name = member.name;
+      a.area = member.area;
+    } else if (member.role === "Shelter") {
+      const need = d.needs.find(
+        (n) => n.id === (a.op === "receive" ? a.stop : a.id),
+      );
+      if (need?.shelterId !== member.id)
+        throw new Problem("Only this shelter can update its request.", 403);
+    } else if (
+      member.role === "Volunteer" &&
+      a.op !== "claim" &&
+      b?.volunteerId !== member.id
+    ) {
+      throw new Problem(
+        "Only the assigned volunteer can change this pickup.",
+        403,
+      );
+    }
+  }
   const say = (message: string) => log(d, a.actor, message);
   if (a.op === "list" || a.op === "request") {
     const name = typeof a.name === "string" ? a.name.trim() : "";
@@ -311,6 +402,7 @@ export function apply(d: Drive, a: Action) {
     if (a.op === "list") {
       d.bags.unshift({
         id,
+        pointId: member?.id,
         name,
         area,
         kind,
@@ -324,6 +416,7 @@ export function apply(d: Drive, a: Action) {
     } else {
       const n = {
         id,
+        shelterId: member?.id,
         name,
         area,
         kind,
@@ -393,6 +486,10 @@ export function apply(d: Drive, a: Action) {
       b.stops = proposed;
       b.phase = "reserved";
       b.owner = a.actor;
+      if (member) {
+        b.volunteerId = member.id;
+        b.pickupCode = passcode();
+      }
       say(
         "Claimed " +
           label +
@@ -409,6 +506,15 @@ export function apply(d: Drive, a: Action) {
           "Check the current delivery and ask the volunteer to accept any changes.",
         );
       const n = destination(d, stop.id);
+      if (
+        member &&
+        (!b.receiptCodes?.[n.id] || b.receiptCodes[n.id] !== a.code)
+      )
+        throw new Problem(
+          "Ask the volunteer for the current six-digit delivery code.",
+          403,
+        );
+      if (b.receiptCodes) delete b.receiptCodes[n.id];
       n.received += stop.qty;
       b.delivered += stop.qty;
       b.stops = b.stops.filter((s) => s !== stop);
@@ -431,6 +537,15 @@ export function apply(d: Drive, a: Action) {
         release(b);
         say("Released " + label + " at " + b.name + ".");
       } else if (a.op === "pickup" && b.phase === "reserved" && !b.changed) {
+        if (member) {
+          if (!b.pickupCode || b.pickupCode !== a.code)
+            throw new Problem(
+              "Ask the collection point for the current six-digit pickup code.",
+              403,
+            );
+          delete b.pickupCode;
+          issueCodes(b);
+        }
         b.phase = "transit";
         b.pickedAt = Date.now();
         say("Picked up " + label + " for " + itinerary(d, b.stops) + ".");
@@ -440,6 +555,7 @@ export function apply(d: Drive, a: Action) {
         a.plan === JSON.stringify(b.stops)
       ) {
         b.changed = false;
+        if (member && b.phase === "transit") issueCodes(b);
         say(
           "Accepted a revised route from " +
             b.name +
@@ -455,16 +571,20 @@ export function apply(d: Drive, a: Action) {
         const left = b.qty - b.delivered;
         if (a.qty !== left)
           throw new Problem("Check the current amount first.");
-        d.bags.unshift({
+        const returned: Bag = {
           ...b,
           id: crypto.randomUUID(),
           qty: left,
-          owner: "",
-          phase: "available",
           delivered: 0,
           pickedAt: undefined,
-        });
-        d.bags = d.bags.filter((row) => row !== b);
+        };
+        release(returned);
+        d.bags.unshift(returned);
+        if (b.delivered) {
+          b.qty = b.delivered;
+          b.phase = "delivered";
+          delete b.receiptCodes;
+        } else d.bags = d.bags.filter((row) => row !== b);
         say(
           "Returned " +
             left +

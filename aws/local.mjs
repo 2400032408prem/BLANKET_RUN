@@ -44,6 +44,8 @@ createServer(async (req, res) => {
     body,
     local,
     "Local · SQLite · Cedar",
+    req.headers,
+    false,
   );
   res.writeHead(result.statusCode, result.headers);
   res.end(

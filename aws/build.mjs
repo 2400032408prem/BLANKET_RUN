@@ -33,12 +33,13 @@ await build({
   platform: "node",
   target: "node22",
 });
-for (const file of ["handler.mjs", "local.mjs"])
+for (const file of ["handler.mjs", "local.mjs", "auth.mjs"])
   copyFileSync("aws/" + file, root + file);
 for (const file of [
   "delhi.webp",
   "blankets.webp",
   "jackets.webp",
+  "roles.webp",
   "favicon.svg",
   "dm-sans.woff2",
   "OFL.txt",

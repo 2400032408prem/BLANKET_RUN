@@ -1,4 +1,14 @@
-import { apply, type Drive, type Action, seed, Problem, roleOf } from "./drive";
+export { profile } from "./drive";
+import {
+  apply,
+  type Drive,
+  type Action,
+  startDrive,
+  Problem,
+  roleOf,
+  type Member,
+  practicePeople,
+} from "./drive";
 
 export interface Store {
   read(id: string): Promise<Drive | null>;
@@ -14,13 +24,16 @@ when { context.role == "Shelter" };
 permit(principal, action == Action::"list", resource)
 when { context.role == "Collection" };
 `;
-export function policyInput(d: Drive, a: Action) {
-  const owner = d.bags.find((b) => b.id === a.id)?.owner;
+export function policyInput(d: Drive, a: Action, member?: Member) {
+  const bag = d.bags.find((b) => b.id === a.id);
+  const assigned = member
+    ? bag?.volunteerId === member.id
+    : !!bag?.owner && bag.owner === a.actor;
   return {
-    principal: { type: "User", id: a.actor },
+    principal: { type: "User", id: member?.id ?? a.actor },
     action: { type: "Action", id: a.op },
     resource: { type: "Record", id: a.id || "new" },
-    context: { role: roleOf(a.actor), assigned: !!owner && owner === a.actor },
+    context: { role: member?.role ?? roleOf(a.actor), assigned },
     policies: { staticPolicies: policies },
     entities: [],
   };
@@ -30,9 +43,15 @@ export async function processDrive(
   id: string,
   a?: Action,
   authorize?: (input: ReturnType<typeof policyInput>) => boolean,
+  member?: Member,
 ) {
-  if (!/^(main|(?:demo|drive)-[a-f0-9-]{36})$/.test(id))
+  if (!/^(main|team|(?:demo|drive|practice)-[a-f0-9-]{36})$/.test(id))
     throw new Problem("Invalid drive.", 400);
+  const protectedDrive = id === "team" || id.startsWith("practice-");
+  if (protectedDrive && !member)
+    throw new Problem("Sign in to use this drive.", 401);
+  if (!protectedDrive) member = undefined;
+  if (a && member) a = { ...a, actor: member.name };
   if (
     a &&
     (typeof a.op !== "string" ||
@@ -42,16 +61,16 @@ export async function processDrive(
     throw new Problem("Check the action and retry.", 400);
   for (let attempt = 0; attempt < 6; attempt++) {
     const old = await store.read(id);
-    const d = old ?? seed(id.startsWith("demo-"));
+    const d = old ?? startDrive(id);
     if (!a) return d;
     if (d.recent.includes(a.key!)) return d;
-    if (authorize && !authorize(policyInput(d, a)))
+    if (authorize && !authorize(policyInput(d, a, member)))
       throw new Problem(
         "Cedar denied this action for the selected profile.",
         403,
       );
     const previous = old ? old.revision : -1;
-    apply(d, a);
+    apply(d, a, member);
     // One compare-and-swap covers inventory, allocations, receipt and the audit event.
     if (await store.save(id, previous, d)) return d;
   }
@@ -63,8 +82,19 @@ export async function respond(
   body: string | undefined,
   backend: string,
   authorize?: Parameters<typeof processDrive>[3],
+  account?: Member,
+  practiceId?: string | null,
+  expectedMember?: string | null,
 ) {
   try {
+    if (id === "team" && expectedMember && account?.id !== expectedMember)
+      throw new Problem("Your sign-in changed. Reopen your dashboard.", 401);
+    const member =
+      id === "team"
+        ? account
+        : id.startsWith("practice-")
+          ? practicePeople.find((p) => p.id === practiceId)
+          : undefined;
     if (
       body !== undefined &&
       (body.length > 2400 || !body.trim().startsWith("{"))
@@ -75,8 +105,26 @@ export async function respond(
       id,
       body === undefined ? undefined : JSON.parse(body),
       authorize,
+      member,
     );
-    return { status: 200, body: JSON.stringify({ data, backend }) };
+    const view = {
+      ...data,
+      recent: [],
+      bags: data.bags.map((b) => {
+        const { pickupCode, receiptCodes, ...safe } = b;
+        if (member && b.pointId === member.id && b.phase === "reserved")
+          return { ...safe, pickupCode };
+        if (
+          member &&
+          b.volunteerId === member.id &&
+          b.phase === "transit" &&
+          !b.changed
+        )
+          return { ...safe, receiptCodes };
+        return safe;
+      }),
+    };
+    return { status: 200, body: JSON.stringify({ data: view, backend }) };
   } catch (error) {
     if (error instanceof Problem)
       return {

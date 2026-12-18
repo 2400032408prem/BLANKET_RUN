@@ -1,5 +1,11 @@
 # Blanket Run artwork
 
+## roles.webp
+
+Built-in ImageGen prompt
+
+Use case: illustration-story. Create one wide panoramic TRIPTYCH editorial illustration, canvas approx 3:1, visually organised in exactly THREE EQUAL WIDTH isolated square compositions on a continuous pure pale cream #fffaf0 background, NO gutters, NO lines between the panels, NO text anywhere. Precise center alignment for each third: x=16.66%, x=50%, x=83.33%. Keep generous empty cream space near all three invisible panel boundaries. All scenes are independent vignettes for three role selection cards in a beautiful mobile app about an Indian winter donation drive. Each subject is waist-up and centered in its own third, occupying about 72% of the respective square height, aligning at the same baseline. Stylish Indian travel poster illustration, warm friendly storytelling with expressive graphic shapes, hand-painted flat gouache and light screenprint texture. Deep petrol teal ink, golden saffron winter sunlight, tomato orange, soft mint. LEFT THIRD: friendly young Indian male volunteer with an orange beanie, teal puffer jacket, little backpack, carrying an armful of two neatly folded teal patterned blankets with a small teal scooter behind him, smiling to the right. MIDDLE THIRD: young Indian woman with a bun and ochre sweater carefully putting a folded orange wool jacket into a brown cardboard donation box on a table, several stacked teal blankets. RIGHT THIRD: small independent and welcoming two-storey Indian urban night shelter building, teal trim, canopy, open door revealing amber light, person standing at the entrance in a crimson scarf, a tree and a lamp post. Very clean professional illustration, a little pale mint foliage behind each subject. One isolated scene per third. No letters, typography, marks, signs, frames, borders, no watermarks or logo.
+
 Created with the built-in ImageGen tool. The release uses WebP copies in the public directory. These illustrations depict a fictional winter drive.
 
 ## delhi.webp

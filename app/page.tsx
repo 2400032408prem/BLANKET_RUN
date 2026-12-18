@@ -9,6 +9,10 @@ import {
 } from "react";
 import {
   LayoutGrid,
+  MapPinned,
+  KeyRound,
+  LogOut,
+  ShieldCheck,
   Truck,
   HouseHeart,
   Activity,
@@ -16,7 +20,6 @@ import {
   ChevronRight,
   Plus,
   X,
-  Check,
   MapPin,
   Package,
   Navigation,
@@ -37,11 +40,12 @@ import {
   distance,
   itinerary,
   match,
-  seed,
   shelter,
   desk,
   total,
-  volunteers,
+  practicePeople,
+  startDrive,
+  type Member,
   type Bag,
   type Need,
   type Drive,
@@ -51,10 +55,19 @@ import {
 import { api, errorText } from "./client";
 import { Drill, initials } from "./Drill";
 
-const tabs = ["Overview", "My runs", "Shelters", "Activity"];
-const icons = [LayoutGrid, Truck, HouseHeart, Activity];
+import {
+  Welcome,
+  SignIn,
+  account,
+  labels,
+  Switcher,
+  type UserSession,
+} from "./Access";
+import { RouteMap } from "./RouteMap";
+const icons = [LayoutGrid, Truck, HouseHeart, Activity, MapPinned];
 type Modal =
   | "demo"
+  | "pickup"
   | "profile"
   | "request"
   | "list"
@@ -339,10 +352,12 @@ function Handover({ d, b }: { d: Drive; b: Bag }) {
   );
 }
 function Entry({
+  member,
   request,
   busy,
   submit,
 }: {
+  member: Member;
   request: boolean;
   busy: boolean;
   submit: (a: Action) => void;
@@ -355,8 +370,8 @@ function Entry({
       op: request ? "request" : "list",
       qty: Number(data.get("qty")),
       kind: data.get("kind") as Kind,
-      area: String(data.get("area")),
-      name: String(data.get("name")),
+      area: member.area,
+      name: member.name,
       urgent: data.has("urgent"),
     });
   }
@@ -364,30 +379,10 @@ function Entry({
     <form onSubmit={send}>
       <div className="overline">{request ? shelter : desk}</div>
       <h2>{request ? "Request supplies" : "List a pickup"}</h2>
-      <label>
-        {request ? "Shelter name" : "Collection point"}
-        <input
-          name="name"
-          placeholder={
-            request ? "e.g. Aasra Night Shelter" : "e.g. College reception"
-          }
-          maxLength={65}
-          required
-        />
-      </label>
-      <label>
-        Neighbourhood
-        <select name="area" required defaultValue="">
-          <option value="" disabled>
-            Select a Delhi neighbourhood
-          </option>
-          {Object.keys(areas)
-            .sort()
-            .map((area) => (
-              <option key={area}>{area}</option>
-            ))}
-        </select>
-      </label>
+      <div className="note">
+        <MapPin />
+        {member.name} · {member.area}
+      </div>
       <div className="two">
         <label>
           Items
@@ -426,11 +421,149 @@ function Entry({
   );
 }
 export default function Home() {
-  const [d, setDrive] = useState<Drive>(() => seed());
+  const [session, setSession] = useState<UserSession>();
+  const [active, activate] = useState<Member>();
   const [room, setRoom] = useState("");
+  const [entry, openEntry] = useState<"account" | "demo" | null>(null);
+  const [initial, selectInitial] = useState<Member["role"]>();
+  const [failure, fail] = useState("");
+  const [demoBackend, setDemoBackend] = useState("");
+  function startPractice(person: Member, existing?: string) {
+    const next = existing || "practice-" + crypto.randomUUID();
+    const url = new URL(location.href);
+    url.search = "?drive=" + next;
+    window.history.replaceState(null, "", url);
+    sessionStorage.setItem("role-" + next, person.id);
+    setRoom(next);
+    activate(person);
+    openEntry(null);
+  }
+  function exit() {
+    history.replaceState(null, "", location.pathname);
+    activate(undefined);
+    setRoom("");
+    openEntry(null);
+    window.scrollTo({ top: 0 });
+  }
+  function join(s: UserSession) {
+    fail("");
+    setSession(s);
+    activate(s.member);
+    setRoom("team");
+    openEntry(null);
+  }
+  useEffect(() => {
+    const drive = new URLSearchParams(location.search).get("drive");
+    const practicing = drive && /^practice-[a-f0-9-]{36}$/.test(drive);
+    if (practicing)
+      startPractice(
+        practicePeople.find(
+          (p) => p.id === sessionStorage.getItem("role-" + drive),
+        ) || practicePeople[0],
+        drive,
+      );
+    account()
+      .then((s) => {
+        setSession(s);
+        if (s.member && !practicing && !location.search) join(s);
+      })
+      .catch(() => fail("Sign-in is unavailable. Check your connection."));
+    const expire = () => {
+      exit();
+      setSession(undefined);
+      void account()
+        .then(setSession)
+        .catch(() => fail("Check your connection, then retry."));
+      fail("Your sign-in changed. Reopen your dashboard or sign in again.");
+    };
+    window.addEventListener("session-ended", expire);
+    return () => window.removeEventListener("session-ended", expire);
+  }, []);
+  async function logout() {
+    if (session?.logout) {
+      window.location.assign(session.logout);
+      return;
+    }
+    try {
+      setSession(await account({ op: "logout" }));
+      exit();
+    } catch {
+      window.alert("Could not sign out. Check your connection and try again.");
+    }
+  }
+  if (active && room)
+    return (
+      <Board
+        key={room + active.id}
+        member={active}
+        room={room}
+        change={(p) => startPractice(p, room)}
+        leave={exit}
+        logout={logout}
+      />
+    );
+  return (
+    <>
+      <Welcome
+        session={session}
+        loadingError={failure}
+        open={(r) => {
+          if (session?.member) join(session);
+          else {
+            selectInitial(r);
+            openEntry("account");
+          }
+        }}
+        practice={(p) => startPractice(p)}
+        drill={() => {
+          openEntry("demo");
+          void api("main")
+            .then((x) => setDemoBackend(x.backend))
+            .catch(() => fail("Check your connection."));
+        }}
+      />
+      {entry && (
+        <Dialog close={() => openEntry(null)}>
+          {entry === "account" && session ? (
+            <SignIn session={session} initial={initial} done={join} />
+          ) : demoBackend ? (
+            <Drill backend={demoBackend} />
+          ) : (
+            <p>{failure || "Connecting to practice drive…"}</p>
+          )}
+        </Dialog>
+      )}
+    </>
+  );
+}
+function Board({
+  member,
+  room,
+  change,
+  leave,
+  logout,
+}: {
+  member: Member;
+  room: string;
+  change: (p: Member) => void;
+  leave: () => void;
+  logout: () => void;
+}) {
+  const practicing = room.startsWith("practice-");
+  const actor = member.name;
+  const volunteer = member.role === "Volunteer",
+    collection = member.role === "Collection",
+    isShelter = member.role === "Shelter";
+  const tabs = [
+    "Overview",
+    volunteer ? "My runs" : collection ? "Inventory" : "My requests",
+    "Shelters",
+    "Activity",
+    "Map",
+  ];
+  const [d, setDrive] = useState<Drive>(() => startDrive(room));
   const [backend, setBackend] = useState("");
   const [online, setOnline] = useState(false);
-  const [actor, setActor] = useState(volunteers[0]);
   const [tab, setTab] = useState(0);
   const [modal, setModal] = useState<Modal | null>(null);
   const [selected, select] = useState("");
@@ -462,17 +595,20 @@ export default function Home() {
     setSort("Suggested");
     window.scrollTo({ top: 0 });
   }
+  const activityKey = "br-seen-" + room + member.id;
+  const [seen, setSeen] = useState(() =>
+    Number(sessionStorage.getItem(activityKey) || "0"),
+  );
   useEffect(() => {
-    const params = new URLSearchParams(location.search);
-    const drive = params.get("drive") || "main";
-    setRoom(/^drive-[a-f0-9-]{36}$/.test(drive) ? drive : "main");
-    const saved = sessionStorage.getItem("br-actor");
-    if (saved && volunteers.includes(saved)) setActor(saved);
-  }, []);
+    if (tab === 3 && d.revision) {
+      sessionStorage.setItem(activityKey, String(d.revision));
+      setSeen(d.revision);
+    }
+  }, [tab, d.revision, activityKey]);
   const sync = useCallback(async () => {
     if (!room) return;
     try {
-      const result = await api(room);
+      const result = await api(room, undefined, undefined, member);
       setDrive((old) =>
         old.revision > result.data.revision ? old : result.data,
       );
@@ -482,7 +618,7 @@ export default function Home() {
     } catch {
       setOnline(false);
     }
-  }, [room]);
+  }, [room, member]);
   useEffect(() => {
     void sync();
     const refresh = () => {
@@ -509,7 +645,12 @@ export default function Home() {
     if (activeKey.current.action !== signature)
       activeKey.current = { action: signature, key: crypto.randomUUID() };
     try {
-      const result = await api(room, { ...a, key: activeKey.current.key }, d);
+      const result = await api(
+        room,
+        { ...a, key: activeKey.current.key },
+        d,
+        member,
+      );
       setDrive((old) =>
         old.revision > result.data.revision ? old : result.data,
       );
@@ -533,12 +674,17 @@ export default function Home() {
     }
   }
   const mine = d.bags.filter(
-    (b) => b.owner === actor && b.phase !== "delivered",
+    (b) => b.volunteerId === member.id && b.phase !== "delivered",
   );
+  const inventory = d.bags.filter((b) => b.pointId === member.id);
+  const requests = d.needs.filter((n) => n.shelterId === member.id);
+  const mayManage = (n: Need) => isShelter && n.shelterId === member.id;
   const available = d.bags.filter((b) => b.phase === "available");
   const visible = (
     tab === 1
-      ? mine
+      ? collection
+        ? inventory
+        : mine
       : status === "Available"
         ? available
         : d.bags.filter(
@@ -569,6 +715,60 @@ export default function Home() {
   const receipt = inbound.find((b) => b.id === selectedBag);
   const count = receipt?.stops.find((s) => s.id === selected)?.qty;
   const updated = mine.filter((b) => b.changed);
+  function practiceHint() {
+    if (volunteer) {
+      if (updated.length)
+        return "Review the new stops and accept the route to get current handover codes.";
+      const run = mine[0];
+      if (run?.phase === "reserved")
+        return (
+          "Switch to " +
+          run.name +
+          " for the pickup code. Come back to " +
+          actor +
+          " and open Manage run to enter it."
+        );
+      if (run)
+        return run.stops.length
+          ? "Open Manage run for each delivery code. Switch to the receiving shelter and choose Review, then Receive."
+          : "Open Manage run to record the return of the surplus.";
+      if (available.length)
+        return "Claim a pickup, then switch to the collection point to see its code.";
+      if (d.bags.some((b) => b.phase === "reserved" || b.phase === "transit"))
+        return "Another volunteer has this pickup. Open Activity to see who claimed it.";
+      return "Open Activity to see completed handovers or use Drive details to start again.";
+    }
+    if (collection) {
+      const waiting = inventory.find((b) => b.pickupCode);
+      if (waiting)
+        return (
+          "Note the pickup code below. Switch to " +
+          waiting.owner +
+          " and open My runs → Manage run to enter it."
+        );
+      return "List a new bag or switch to a volunteer to claim one. The pickup code appears here after a claim.";
+    }
+    if (requests.length && requests.every((n) => n.received === n.target))
+      return "All your requests are fulfilled. Open Activity to review each handover.";
+    const arrival = d.bags.find(
+      (b) =>
+        b.phase === "transit" &&
+        b.stops.some((s) => requests.some((n) => n.id === s.id)),
+    );
+    if (arrival?.changed)
+      return (
+        "Switch to " +
+        arrival.owner +
+        " to accept the new route before confirming delivery."
+      );
+    if (arrival)
+      return (
+        "Choose Review to log a direct donation or receive the bag. Find the code under " +
+        arrival.owner +
+        " → My runs → Manage run."
+      );
+    return "Open a request to log a direct donation. Incoming bags can be received after pickup.";
+  }
   const ready = online && connected && !busy;
   function renderBag(b: Bag) {
     const stops = b.phase === "available" ? match(d, b) : b.stops;
@@ -600,11 +800,19 @@ export default function Home() {
                 ? next.name +
                   (stops.length > 1 ? " +" + (stops.length - 1) : "")
                 : active
-                  ? "Return surplus"
+                  ? b.phase === "delivered"
+                    ? "Delivery confirmed"
+                    : "Return surplus"
                   : "Awaiting demand"}
             </span>
           </div>
           {active && <small>{b.owner}</small>}
+          {b.pickupCode && (
+            <div className="pinCode">
+              <KeyRound />
+              Pickup code <b>{b.pickupCode}</b>
+            </div>
+          )}
         </div>
         <div className="pickupAction">
           <button
@@ -612,10 +820,10 @@ export default function Home() {
             onClick={() => show("bag", b.id)}
           >
             {active
-              ? b.owner === actor
+              ? b.volunteerId === member.id
                 ? "Manage run"
                 : "View run"
-              : matched
+              : matched && volunteer
                 ? "Claim pickup"
                 : "View details"}
           </button>
@@ -631,7 +839,7 @@ export default function Home() {
   }
   function bagContent(b: Bag) {
     const proposed = b.phase === "available" ? match(d, b) : b.stops;
-    const own = actor === b.owner;
+    const own = member.id === b.volunteerId;
     const command = (op: string) => ({
       op,
       id: b.id,
@@ -641,7 +849,7 @@ export default function Home() {
     return (
       <>
         <div className="overline">
-          {phaseTitle[b.phase]} · {b.owner || actor}
+          {phaseTitle[b.phase]} · {b.owner || b.area}
         </div>
         <h2>{description(b)}</h2>
         {b.changed && (
@@ -654,7 +862,28 @@ export default function Home() {
         {own && !b.changed && b.phase !== "delivered" && (
           <Handover d={d} b={b} />
         )}
-        {b.phase === "available" && (
+        {b.pickupCode && (
+          <div className="codeBlock">
+            <small>Give this code to {b.owner} on collection</small>
+            <strong>{b.pickupCode}</strong>
+          </div>
+        )}
+        {b.receiptCodes &&
+          b.stops.map((s) => (
+            <div key={s.id} className="codeBlock">
+              <small>
+                Show only at {destination(d, s.id).name} · {s.qty} items
+              </small>
+              <strong>{b.receiptCodes?.[s.id]}</strong>
+            </div>
+          ))}
+        {b.phase === "delivered" && (
+          <div className="note">
+            <ShieldCheck />
+            All {b.delivered} items received.
+          </div>
+        )}
+        {volunteer && b.phase === "available" && (
           <>
             <p>
               Urgent requests come first, then the closest matching
@@ -690,14 +919,10 @@ export default function Home() {
               <button
                 className="primary fill"
                 disabled={!ready}
-                onClick={() =>
-                  mutate(
-                    command("pickup"),
-                    "Pickup recorded. The shelter can now confirm receipt.",
-                  )
-                }
+                onClick={() => show("pickup")}
               >
-                Mark as picked up
+                <KeyRound />
+                Verify pickup code
               </button>
             )}
             <button className="text fill" onClick={() => show("release")}>
@@ -726,7 +951,7 @@ export default function Home() {
             ))}
           </>
         )}
-        {!own && b.owner && (
+        {!own && b.owner && b.phase !== "delivered" && (
           <p>
             {b.owner} is handling this pickup. Only the assigned volunteer can
             change its status.
@@ -767,7 +992,7 @@ export default function Home() {
                 · {b.changed ? "Route pending" : phaseTitle[b.phase]}
               </small>
             </div>
-            {b.phase === "transit" && !b.changed && (
+            {mayManage(n) && b.phase === "transit" && !b.changed && (
               <button
                 className="primary"
                 onClick={() => {
@@ -780,19 +1005,74 @@ export default function Home() {
             )}
           </div>
         ))}
-        {n.received < n.target && (
+        {mayManage(n) && n.received < n.target && (
           <button className="primary fill" onClick={() => show("direct")}>
             <HandHeart />
             Log direct donation
           </button>
         )}
-        <button className="outline fill" onClick={() => show("adjust")}>
-          Edit target
-        </button>
+        {mayManage(n) && (
+          <button className="outline fill" onClick={() => show("adjust")}>
+            Edit target
+          </button>
+        )}
       </>
     );
   }
   const summary = <Summary d={d} online={online} />;
+  const renderRequests = (items: Need[]) =>
+    items.length ? (
+      <div className="shelterGrid">
+        {items.map((n) => (
+          <div className="panel" key={n.id}>
+            <ShelterRow n={n} d={d} onClick={() => show("need", n.id)} />
+          </div>
+        ))}
+      </div>
+    ) : (
+      <div className="empty panel">
+        <HouseHeart />
+        <h3>No requests yet</h3>
+        <p>
+          {isShelter
+            ? "Post the number of items you need."
+            : "New requests will appear here."}
+        </p>
+      </div>
+    );
+  const addRequest = isShelter && (
+    <button className="primary" onClick={() => show("request")}>
+      <Plus />
+      New request
+    </button>
+  );
+  const addBag = collection && (
+    <button className="primary" onClick={() => show("list")}>
+      <Plus />
+      List pickup
+    </button>
+  );
+  const stock = (phase: Bag["phase"]) =>
+    inventory
+      .filter((b) => b.phase === phase)
+      .reduce((sum, b) => sum + b.qty - b.delivered, 0);
+  const delivered = inventory.reduce((sum, b) => sum + b.delivered, 0);
+  const personal = collection ? (
+    <div className="stockGrid">
+      {[
+        ["Available", stock("available")],
+        ["Reserved", stock("reserved")],
+        ["In transit", stock("transit")],
+        ["Delivered", delivered],
+      ].map(([title, qty]) => (
+        <div key={title}>
+          <small>{title}</small>
+          <strong>{qty}</strong>
+        </div>
+      ))}
+    </div>
+  ) : null;
+  const inboxCount = d.revision - seen;
   const filters =
     filter !== "All" || query || status !== "Available" || sort !== "Suggested";
   return (
@@ -814,6 +1094,7 @@ export default function Home() {
                 >
                   <Icon />
                   {label}
+                  {i === 3 && inboxCount > 0 && <em>{inboxCount}</em>}
                   {i === 1 && mine.length > 0 && <em>{mine.length}</em>}
                 </button>
               );
@@ -830,17 +1111,57 @@ export default function Home() {
             </button>
             <button
               className="profile"
-              aria-label={"Switch volunteer, currently " + actor}
+              aria-label={"Profile for " + actor}
               onClick={() => show("profile")}
             >
-              <span className="avatar">{initials(actor)}</span>
+              <span className="avatar">{initials(actor).slice(0, 2)}</span>
               <ChevronDown size={16} />
             </button>
           </div>
         </div>
       </header>
       <main className="shell">
+        <div className="identityBar">
+          <div>
+            <strong>{actor}</strong>
+            <small>
+              {labels[member.role]} · {member.area}
+            </small>
+          </div>
+          <div className="controls">
+            {practicing && (
+              <button className="outline" onClick={() => show("profile")}>
+                Switch role
+              </button>
+            )}
+            {practicing ? (
+              <button className="text" onClick={leave}>
+                Exit demo
+              </button>
+            ) : (
+              <button className="text" onClick={() => show("profile")}>
+                Account
+              </button>
+            )}
+          </div>
+        </div>
         {tab === 0 && summary}
+        {practicing && (tab === 0 || tab === 1) && (
+          <div className="practiceGuide">
+            <Info />
+            <span>
+              <strong>Practice drive</strong> · {practiceHint()}
+            </span>
+            <button onClick={() => show("drive")}>Share drive</button>
+          </div>
+        )}
+        {tab === 0 && volunteer && mine.length > 0 && (
+          <button className="note alert" onClick={() => go(1)}>
+            <Truck />
+            You have {mine.length} active {mine.length === 1 ? "run" : "runs"}.
+            Open My runs <ChevronRight />
+          </button>
+        )}
         {!online && !!room && (
           <div className="note">
             <RefreshCw size={17} />
@@ -866,12 +1187,8 @@ export default function Home() {
               <div className="overline">Delhi Winter Drive</div>
               <h1>{tabs[tab]}</h1>
             </div>
-            {tab === 2 && (
-              <button className="primary" onClick={() => show("request")}>
-                <Plus />
-                New request
-              </button>
-            )}
+            {(tab === 2 || tab === 1) && addRequest}
+            {tab === 1 && addBag}
             {tab === 3 && (
               <button className="outline" onClick={() => show("drive")}>
                 <Info />
@@ -880,20 +1197,94 @@ export default function Home() {
             )}
           </div>
         )}
-        {tab === 0 || tab === 1 ? (
+        {(tab === 0 || tab === 1) && personal}
+        {tab === 4 ? (
+          <RouteMap
+            d={d}
+            openBag={(id) => show("bag", id)}
+            openNeed={(id) => show("need", id)}
+          />
+        ) : isShelter && (tab === 0 || tab === 1) ? (
+          <>
+            <div className="sectionTitle spread boardTitle">
+              <h2>Your shelter requests</h2>
+              {tab === 0 && addRequest}
+            </div>
+            {renderRequests(requests)}
+            {tab === 0 && (
+              <>
+                <div className="sectionTitle spread boardTitle">
+                  <h2>Incoming deliveries</h2>
+                </div>
+                <div className="stack">
+                  {d.bags
+                    .filter((b) =>
+                      b.stops.some((s) => requests.some((n) => n.id === s.id)),
+                    )
+                    .map((b) => (
+                      <article className="pickup" key={b.id}>
+                        <Thumb kind={b.kind} />
+                        <div>
+                          <h3>{b.owner}</h3>
+                          <p>
+                            {b.stops
+                              .filter((s) =>
+                                requests.some((n) => n.id === s.id),
+                              )
+                              .reduce((t, s) => t + s.qty, 0)}{" "}
+                            {b.kind.toLowerCase()} ·{" "}
+                            {b.changed
+                              ? "Route update pending"
+                              : phaseTitle[b.phase]}
+                          </p>
+                        </div>
+                        <button
+                          className="outline"
+                          onClick={() =>
+                            show(
+                              "need",
+                              b.stops.find((s) =>
+                                requests.some((n) => n.id === s.id),
+                              )!.id,
+                            )
+                          }
+                        >
+                          Review
+                        </button>
+                      </article>
+                    ))}
+                  {!d.bags.some((b) =>
+                    b.stops.some((s) => requests.some((n) => n.id === s.id)),
+                  ) && (
+                    <div className="empty panel">
+                      <Truck />
+                      <p>
+                        When a volunteer claims a bag for you, it will appear
+                        here.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+          </>
+        ) : tab === 0 || tab === 1 ? (
           <div className="columns">
             <section>
               <div className="sectionTitle spread">
                 <h2>
-                  {tab === 1
-                    ? actor
-                    : status === "Available"
-                      ? "Available pickups"
-                      : "Claimed pickups"}{" "}
-                  <em>{visible.length}</em>
+                  {collection
+                    ? "Your collection point"
+                    : tab === 1
+                      ? actor
+                      : status === "Available"
+                        ? "Available pickups"
+                        : "Claimed pickups"}{" "}
+                  <em>{collection ? inventory.length : visible.length}</em>
                 </h2>
                 <div className="controls">
-                  {tab === 0 && (
+                  {collection && tab === 0 && addBag}
+                  {tab === 0 && volunteer && (
                     <>
                       <button
                         className={
@@ -905,13 +1296,9 @@ export default function Home() {
                       >
                         <SlidersHorizontal />
                       </button>
-                      <button className="primary" onClick={() => show("list")}>
-                        <Plus />
-                        List pickup
-                      </button>
                     </>
                   )}
-                  {tab === 1 && (
+                  {tab === 1 && volunteer && (
                     <button className="outline" onClick={() => go(0)}>
                       Find pickups
                     </button>
@@ -924,21 +1311,29 @@ export default function Home() {
                 </button>
               )}
               <div className="stack">
-                {visible.map(renderBag)}
-                {visible.length === 0 && (
+                {(collection ? inventory : visible).map(renderBag)}
+                {(collection ? inventory : visible).length === 0 && (
                   <div className="empty panel">
                     <Package />
                     <h3>
-                      {tab === 1 ? "No active pickups" : "No matching pickups"}
+                      {collection
+                        ? "No stock listed"
+                        : tab === 1
+                          ? "No active pickups"
+                          : "No matching pickups"}
                     </h3>
                     <p>
-                      {tab === 1
-                        ? "Claim a bundle to see your delivery stops here."
-                        : "Try another filter or list a new donation."}
+                      {collection
+                        ? "List your first packed bag above."
+                        : tab === 1
+                          ? "Claim a bundle to see your delivery stops here."
+                          : "New bags will appear here as collection points list them."}
                     </p>
-                    <button className="outline" onClick={() => go(0)}>
-                      Show available pickups
-                    </button>
+                    {!collection && (filters || tab === 1) && (
+                      <button className="outline" onClick={() => go(0)}>
+                        Show available pickups
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -959,23 +1354,19 @@ export default function Home() {
                     onClick={() => show("need", n.id)}
                   />
                 ))}
-                <button className="newrequest" onClick={() => show("request")}>
-                  <Plus />
-                  Add shelter request
-                </button>
+                {!d.needs.length && (
+                  <p className="empty">Waiting for shelter requests.</p>
+                )}
               </div>
             </aside>
           </div>
         ) : tab === 2 ? (
-          <div className="shelterGrid">
-            {d.needs.map((n) => (
-              <div className="panel" key={n.id}>
-                <ShelterRow n={n} d={d} onClick={() => show("need", n.id)} />
-              </div>
-            ))}
-          </div>
+          renderRequests(d.needs)
         ) : (
           <section className="panel activity">
+            {!d.events.length && (
+              <p className="empty">Your drive activity will appear here.</p>
+            )}
             {d.events.map((ev, i) => (
               <div key={ev.time + "-" + i}>
                 <span className="logIcon">
@@ -997,7 +1388,9 @@ export default function Home() {
           </section>
         )}
         <footer>
-          <span>Sample drive · {actor}</span>
+          <span>
+            {practicing ? "Practice drive" : "Delhi Winter Drive"} · {actor}
+          </span>
           <button onClick={() => show("drive")}>
             <Info />
             Drive details
@@ -1009,28 +1402,30 @@ export default function Home() {
           {modal === "demo" && <Drill backend={backend} />}
           {modal === "profile" && (
             <>
-              <div className="overline">Demo profiles</div>
-              <h2>Switch volunteer</h2>
-              <p>
-                Pick a name for this tab. Open a second tab as another volunteer
-                to test a simultaneous claim.
-              </p>
-              {volunteers.map((person) => (
-                <button
-                  className="person"
-                  key={person}
-                  onClick={() => {
-                    sessionStorage.setItem("br-actor", person);
-                    setActor(person);
+              {practicing ? (
+                <Switcher
+                  member={member}
+                  change={(p) => {
                     show(null);
-                    notify("Working as " + person);
+                    change(p);
                   }}
-                >
-                  <span className="avatar">{initials(person)}</span>
-                  {person}
-                  {actor === person && <Check />}
-                </button>
-              ))}
+                />
+              ) : (
+                <>
+                  <div className="overline">Signed in</div>
+                  <h2>{actor}</h2>
+                  <p>
+                    {labels[member.role]} · {member.area}
+                  </p>
+                  <button className="outline fill" onClick={leave}>
+                    Explore practice roles
+                  </button>
+                  <button className="text fill" onClick={logout}>
+                    <LogOut />
+                    Sign out
+                  </button>
+                </>
+              )}
               <button className="outline fill" onClick={() => show("drive")}>
                 Drive details
               </button>
@@ -1038,21 +1433,19 @@ export default function Home() {
           )}
           {modal === "drive" && (
             <>
-              <div className="overline">Demo workspace</div>
+              <div className="overline">
+                {practicing ? "Practice drive" : "Account workspace"}
+              </div>
               <h2>Delhi Winter Drive</h2>
               <p>
-                This shared example uses fictional requests, demo profiles and
-                approximate neighbourhood distances. Anyone with access to the
-                drive can switch roles.
+                {practicing
+                  ? "Share this link with another tab or a person who can access this site. Each tab can use a different practice role."
+                  : "Every account has one role. Only the registered collection point can see pickup codes. Only the assigned volunteer sees delivery codes."}
               </p>
               <div className="note">
                 <Info />
                 {backend || "Connecting…"} · Revision {d.revision}
               </div>
-              <p>
-                Open the same link in another tab to coordinate. Create a
-                separate sample drive for a fresh walkthrough.
-              </p>
               <button
                 className="primary fill"
                 onClick={async () => {
@@ -1068,14 +1461,16 @@ export default function Home() {
                 <Copy />
                 Copy drive link
               </button>
-              <button
-                className="outline fill"
-                onClick={() => {
-                  location.search = "drive=drive-" + crypto.randomUUID();
-                }}
-              >
-                Start a fresh demo drive
-              </button>
+              {practicing && (
+                <button
+                  className="outline fill"
+                  onClick={() => {
+                    location.search = "drive=practice-" + crypto.randomUUID();
+                  }}
+                >
+                  Start a fresh demo drive
+                </button>
+              )}
             </>
           )}
           {modal === "filters" && (
@@ -1126,13 +1521,14 @@ export default function Home() {
           )}
           {(modal === "list" || modal === "request") && (
             <Entry
+              member={member}
               request={modal === "request"}
               busy={!ready}
               submit={(a) =>
                 void mutate(
                   a,
                   a.op === "list" ? "Pickup listed." : "Request added.",
-                  a.op === "list" ? 0 : 2,
+                  0,
                 )
               }
             />
@@ -1140,32 +1536,54 @@ export default function Home() {
           {modal === "bag" && b && bagContent(b)}
           {modal === "need" && n && needContent(n)}
           {modal === "receive" && receipt && n && (
-            <>
-              <div className="overline">Shelter desk · {n.area}</div>
-              <h2>Confirm handover</h2>
-              <p>
-                Have you received {count} {n.kind.toLowerCase()} from{" "}
-                {receipt.owner} at {n.name}?
-              </p>
-              <button
-                className="primary fill"
-                disabled={!ready || receipt.changed}
-                onClick={() =>
-                  mutate(
-                    {
-                      op: "receive",
-                      actor: shelter,
-                      id: receipt.id,
-                      stop: n.id,
-                      qty: count,
-                    },
-                    "Receipt saved. Shelter totals updated.",
-                  )
-                }
-              >
-                Confirm received
-              </button>
-            </>
+            <CodeForm
+              key={receipt.id}
+              title="Confirm handover"
+              detail={
+                "Receive " +
+                count +
+                " " +
+                n.kind.toLowerCase() +
+                " from " +
+                receipt.owner +
+                " at " +
+                n.name +
+                ". Ask the volunteer for your delivery code."
+              }
+              button="Confirm received"
+              disabled={!ready || !!receipt.changed}
+              submit={(code) =>
+                void mutate(
+                  {
+                    op: "receive",
+                    actor,
+                    id: receipt.id,
+                    stop: n.id,
+                    qty: count,
+                    code,
+                  },
+                  "Receipt saved. Shelter totals updated.",
+                )
+              }
+            />
+          )}
+          {modal === "pickup" && b && (
+            <CodeForm
+              title="Verify pickup"
+              detail={
+                "Ask " +
+                b.name +
+                " for the six-digit code on their inventory screen."
+              }
+              button="Mark as picked up"
+              disabled={!ready || !!b.changed}
+              submit={(code) =>
+                void mutate(
+                  { op: "pickup", actor, id: b.id, code },
+                  "Pickup verified. Show your delivery code at each stop.",
+                )
+              }
+            />
           )}
           {((modal === "receive" && !receipt) || (modal === "bag" && !b)) && (
             <p>
@@ -1216,7 +1634,7 @@ export default function Home() {
                     qty,
                     revision: editRev,
                   },
-                  "Request updated. Check My runs for route changes.",
+                  "Request updated. Any affected volunteers will see their new stops.",
                 );
               }}
             >
@@ -1257,5 +1675,49 @@ export default function Home() {
         </div>
       )}
     </>
+  );
+}
+
+function CodeForm({
+  title,
+  detail,
+  button,
+  disabled,
+  submit,
+}: {
+  title: string;
+  detail: string;
+  button: string;
+  disabled: boolean;
+  submit: (code: string) => void;
+}) {
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        submit(String(new FormData(e.currentTarget).get("code")));
+      }}
+    >
+      <div className="overline">Verified handover</div>
+      <h2>{title}</h2>
+      <p>{detail}</p>
+      <label>
+        Six-digit code
+        <input
+          name="code"
+          className="otp"
+          inputMode="numeric"
+          autoComplete="off"
+          pattern="[0-9]{6}"
+          maxLength={6}
+          required
+          placeholder="000000"
+        />
+      </label>
+      <button className="primary fill" disabled={disabled}>
+        <ShieldCheck />
+        {button}
+      </button>
+    </form>
   );
 }

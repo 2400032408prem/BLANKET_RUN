@@ -6,6 +6,7 @@ import {
 import { readFileSync } from "node:fs";
 import { isAuthorized } from "@cedar-policy/cedar-wasm/nodejs";
 import { respond } from "./service.mjs";
+import { currentMember, sessionRequest } from "./auth.mjs";
 
 const client = new DynamoDBClient({});
 const TableName = process.env.DRIVES;
@@ -26,7 +27,8 @@ export const store = {
       revision: { N: String(drive.revision) },
       data: { S: JSON.stringify(drive) },
     };
-    if (id.startsWith("demo-"))
+    if (drive.expires) item.expires = { N: String(drive.expires) };
+    if (id.startsWith("demo-") || id.startsWith("practice-"))
       item.expires = { N: String(Math.floor(Date.now() / 1000) + 86400) };
     try {
       await client.send(
@@ -68,7 +70,17 @@ export async function route(
   body,
   storage = store,
   backend = "AWS Lambda · DynamoDB · Cedar",
+  headers = {},
+  secure = true,
 ) {
+  if (
+    method === "POST" &&
+    (path === "/api/session" || id === "team") &&
+    !headers["content-type"]?.startsWith("application/json")
+  )
+    return { statusCode: 415, body: "JSON required" };
+  if (path === "/api/session")
+    return sessionRequest(storage, method, body, headers.cookie, secure);
   if (path === "/api/drive" && (method === "GET" || method === "POST")) {
     const result = await respond(
       storage,
@@ -76,6 +88,9 @@ export async function route(
       method === "POST" ? body : undefined,
       backend,
       authorize,
+      id === "team" ? await currentMember(storage, headers.cookie) : undefined,
+      headers["x-practice-role"],
+      headers["x-member-id"],
     );
     return {
       statusCode: result.status,
@@ -109,10 +124,21 @@ export async function handler(event) {
   const body = event.isBase64Encoded
     ? Buffer.from(event.body, "base64").toString()
     : event.body;
-  return route(
+  const response = await route(
     event.requestContext.http.method,
     event.rawPath,
     event.queryStringParameters?.drive,
     body || "",
+    store,
+    undefined,
+    {
+      ...event.headers,
+      cookie: event.cookies?.join("; ") || event.headers?.cookie,
+    },
   );
+  if (response.headers?.["set-cookie"]) {
+    response.cookies = [response.headers["set-cookie"]];
+    delete response.headers["set-cookie"];
+  }
+  return response;
 }
