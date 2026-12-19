@@ -75,6 +75,7 @@ node aws/runtime/local.mjs
 - `aws/auth.mjs` hashes passwords with salted scrypt and uses random session tokens in HttpOnly cookies. Sessions expire after 12 hours. The AWS endpoint also uses Secure cookies. Localhost uses HTTP.
 - `app/page.tsx` contains the React interface, dashboard and handover flows. `app/Drill.tsx` runs the live, isolated walkthrough.
 - `app/drive.ts` contains the matching logic and invariants. It gives urgent requests priority, then uses approximate straight-line distances between Delhi neighbourhood centres. It only reserves a bag when every item has a destination.
+- Volunteer pickup recommendations put bundles serving urgent requests first, then sort by distance from the volunteer’s neighbourhood to the collection point. Use **Shortest distance** to sort only by pickup distance.
 - `app/service.ts` defines Cedar permissions, retries and the shared write operation. `app/client.ts` manages the browser API and the Sites edition’s Cedar check.
 - `aws/handler.mjs` runs Cedar and uses the AWS SDK for JavaScript to read and conditionally write DynamoDB. The local server substitutes SQLite for storage. The private Sites edition uses D1 conditional writes, server-side role and ownership checks and Cedar in the browser.
 
