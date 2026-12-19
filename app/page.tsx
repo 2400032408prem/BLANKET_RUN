@@ -45,6 +45,7 @@ import {
   total,
   practicePeople,
   startDrive,
+  sortPickups,
   type Member,
   type Bag,
   type Need,
@@ -708,7 +709,12 @@ function Board({
     const stop = (b.phase === "available" ? match(d, b) : b.stops)[0];
     return stop ? distance(b.area, destination(d, stop.id).area) : Infinity;
   };
-  if (sort === "Shortest distance") visible.sort((a, b) => km(a) - km(b));
+  const sortedVisible = sortPickups(
+    d,
+    visible,
+    member.area,
+    sort === "Shortest distance" ? "Shortest distance" : "Suggested",
+  );
   const b = d.bags.find((row) => row.id === selected);
   const n = d.needs.find((row) => row.id === selected);
   const inbound = d.bags.filter((b) => b.stops.some((s) => s.id === selected));
@@ -1311,8 +1317,8 @@ function Board({
                 </button>
               )}
               <div className="stack">
-                {(collection ? inventory : visible).map(renderBag)}
-                {(collection ? inventory : visible).length === 0 && (
+                {(collection ? inventory : sortedVisible).map(renderBag)}
+                {(collection ? inventory : sortedVisible).length === 0 && (
                   <div className="empty panel">
                     <Package />
                     <h3>
@@ -1516,6 +1522,10 @@ function Board({
                   <option>Shortest distance</option>
                 </select>
               </label>
+              <p className="empty">
+                Suggested puts pickups serving urgent requests first. Distance
+                is measured from your neighbourhood to the collection point.
+              </p>
               <button className="primary fill">Apply filters</button>
             </form>
           )}
