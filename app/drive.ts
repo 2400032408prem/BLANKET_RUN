@@ -257,6 +257,29 @@ export function match(d: Drive, b: Bag, origin = b.area): Stop[] {
   }
   return result;
 }
+export type PickupSort = "Suggested" | "Shortest distance";
+export function sortPickups(
+  d: Drive,
+  bags: Bag[],
+  volunteerArea: string,
+  sort: PickupSort,
+) {
+  const pickupDistance = (bag: Bag) => distance(volunteerArea, bag.area);
+  const urgency = (bag: Bag) => {
+    const stops = bag.phase === "available" ? match(d, bag) : bag.stops;
+    return stops.some((stop) => destination(d, stop.id).urgent) ? 0 : 1;
+  };
+  return [...bags].sort((a, b) => {
+    const byUrgency =
+      sort === "Suggested" ? urgency(a) - urgency(b) : 0;
+    return (
+      byUrgency ||
+      pickupDistance(a) - pickupDistance(b) ||
+      a.name.localeCompare(b.name) ||
+      a.id.localeCompare(b.id)
+    );
+  });
+}
 export function destination(d: Drive, id: string) {
   return d.needs.find((n) => n.id === id)!;
 }
